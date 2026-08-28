@@ -73,7 +73,13 @@ nothing like Render's 30-second wake. `db.py` sets `pool_pre_ping` precisely so
 the first request after an idle spell reconnects instead of failing on a dead
 pooled socket. Before a live demo, load any page once to warm it.
 
-#### Option B — Fly Managed Postgres (paid, when a customer's data is real)
+#### Option B — Fly Managed Postgres (only when a customer's data is real)
+
+**Check the price before you run this.** The cheapest MPG plan is **Basic at
+$38/month** (shared-2x, 1 GB) plus $0.28/provisioned-GB — roughly $41/month
+with 10 GB. That is not a prototype budget, and it is about seven times what
+the app machine itself costs. Reach for it when losing a customer's data would
+be a real problem, not before.
 
 ```
 fly mpg create --name interlock-db --region iad --org personal --volume-size 10
@@ -90,9 +96,10 @@ fly mpg list                            # copy the cluster id
 fly mpg attach <CLUSTER_ID> --app interlock
 ```
 
-This is what closes [GO-LIVE](GO-LIVE.md) item 12 — automated backups and
-point-in-time restore, which no free tier gives you. Switching later is one
-`fly secrets set` plus a `pg_dump | psql`; nothing in the app changes.
+This is what closes [GO-LIVE](GO-LIVE.md) item 12 — every plan includes high
+availability, backups, and connection pooling, which no free tier gives you.
+Switching later is one `fly secrets set` plus a `pg_dump | psql`; nothing in
+the app changes. That reversibility is the reason to start on option A.
 
 #### Either way, confirm it landed
 
@@ -155,6 +162,28 @@ you do next will be thrown away on the next deploy.
 fly status --app interlock      # one machine, health check passing
 fly logs --app interlock
 ```
+
+---
+
+## What this actually costs
+
+Fly removed its free allowances, so the app itself is billed. Rates as of
+August 2026:
+
+| Piece | Rate | Monthly |
+|---|---|---|
+| Machine, `shared-cpu-1x` @ 1 GB (as configured) | $5.70/mo | $5.70 |
+| Volume, 1 GB provisioned | $0.15/GB/mo | $0.15 |
+| Database — **option A, Neon free** | — | **$0.00** |
+| Database — option B, MPG Basic + 10 GB | $38 + $2.80 | $40.80 |
+
+So the demo-able configuration is about **$5.85/month**, and the database is
+what decides whether that stays true. Managed Postgres is a 7x multiplier on
+the whole deployment.
+
+Dropping the machine to 512 MB costs $3.19 instead of $5.70, but 512 MB is
+tight once `openpyxl` parses a real catalog upload — the saving is not worth an
+OOM in front of a prospect.
 
 ---
 
