@@ -21,6 +21,9 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    # The image CMD serves only (migrations are fly.toml's release_command in
+    # production), so compose pairs them explicitly here.
+    command: sh -c "python -m alembic upgrade head && python -m uvicorn app.main:app --host 0.0.0.0 --port 8080"
     environment:
       DATABASE_URL: postgresql+psycopg://interlock:interlock@db:5432/interlock
       STORAGE_DIR: /app/data

@@ -1,0 +1,69 @@
+# Fly.io deploy. The runbook that goes with this file is DEPLOY-FLY.md.
+#
+# Why Fly rather than the Render free tier (render.yaml is kept as the
+# one-click demo path): a pilot-grade prototype needs three things the free
+# tier cannot give — a machine that never cold-starts mid-demo, a disk that
+# survives redeploy, and a database with real backups. All three are settings
+# in this file plus `fly mpg create`.
+
+app = 'interlock'
+primary_region = 'iad'
+
+[build]
+  dockerfile = 'Dockerfile'
+
+[deploy]
+  # Migrations run ONCE, in their own machine, before any new code serves
+  # traffic — and a failed migration aborts the deploy instead of landing
+  # half-migrated. This is why the Dockerfile CMD no longer runs alembic.
+  release_command = 'python -m alembic upgrade head'
+  # One machine bound to one volume: there is no second machine to roll onto,
+  # so asking for a rolling deploy would just stall.
+  strategy = 'immediate'
+
+[env]
+  STORAGE_DIR = '/app/data'
+  # In-process job worker. Correct only while this stays a single machine —
+  # scaling past one means real workers first (SCALE.md D5).
+  RUN_WORKER = 'true'
+  LLM_BATCH_MODE = 'true'
+  # DATABASE_URL, ENCRYPTION_KEY, OPERATOR_KEY and any AI keys are SECRETS,
+  # never env. See DEPLOY-FLY.md step 3.
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  # Never sleep. A cold start is a 30-second silence in the middle of a live
+  # SAP demo, and SAP's embedded browser is not patient.
+  auto_stop_machines = 'off'
+  auto_start_machines = true
+  min_machines_running = 1
+  processes = ['app']
+
+  [http_service.concurrency]
+    type = 'requests'
+    soft_limit = 200
+    hard_limit = 250
+
+# A machine that cannot reach Postgres now fails this check and stops taking
+# traffic, instead of serving 500s. /api/health touches the database on purpose.
+[[http_service.checks]]
+  method = 'GET'
+  path = '/api/health'
+  interval = '30s'
+  timeout = '5s'
+  grace_period = '20s'
+
+[[vm]]
+  size = 'shared-cpu-1x'
+  # 512mb is too tight once openpyxl parses a real catalog upload.
+  memory = '1gb'
+
+# Uploaded spreadsheets and generated audit reports (STORAGE_DIR). On Render's
+# free tier these vanished on every redeploy; here they persist. Still a
+# single-machine story — the multi-machine answer is the S3/Tigris backend
+# behind services/storage.py (GO-LIVE item 6 / SCALE.md D6).
+[[mounts]]
+  source = 'interlock_data'
+  destination = '/app/data'
+  initial_size = '1gb'

@@ -2,20 +2,24 @@
 
 from __future__ import annotations
 
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
+from sqlalchemy import text
 
 from .config import get_settings
-from .db import SessionLocal, init_db
+from .db import SessionLocal, engine, init_db
 from .api import (
     admin, audit, auth, catalog, jobs, orders, ops, po, policy, pricing, punchout, vendor,
 )
 from .services import audit as _audit_handlers  # noqa: F401 — registers job handlers
 from .services.jobs import Worker
+
+log = logging.getLogger(__name__)
 
 FRONTEND = Path(__file__).resolve().parent.parent.parent / "frontend"
 
@@ -71,7 +75,23 @@ app.include_router(po.router, prefix="/api/v1/po", tags=["po"])
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok"}
+    """Liveness AND readiness. Fly (fly.toml) routes traffic on this check, so
+    "ok" has to mean "can actually serve requests" — a process that is up but
+    cannot reach Postgres should stop receiving traffic, not serve 500s.
+
+    The dialect is reported because the app falls back to SQLite when
+    DATABASE_URL is unset, and that fallback is silent and destructive in a
+    deployed environment (the file dies with the machine). One GET tells you
+    whether the database attach actually took. Nothing identifying is
+    returned — no host, no version, no connection string."""
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+    except Exception:
+        # The reason goes to the logs, never to an unauthenticated caller.
+        log.exception("health check: database unreachable")
+        raise HTTPException(503, "database unreachable")
+    return {"status": "ok", "database": engine.dialect.name}
 
 
 @app.get("/", include_in_schema=False)

@@ -173,6 +173,32 @@ class TestSessionTTL:
         assert r.status_code == 409
 
 
+class TestHealthIsAReadinessCheck:
+    """Fly routes traffic on /api/health (fly.toml), so "ok" has to mean the
+    database is reachable — otherwise a machine that lost Postgres keeps
+    receiving requests and answering 500s."""
+
+    def test_health_reports_the_database_dialect(self, client):
+        r = client.get("/api/health")
+        assert r.status_code == 200
+        body = r.json()
+        assert body["status"] == "ok"
+        # Named so a deploy can prove it is NOT on the silent SQLite fallback.
+        assert body["database"] in {"sqlite", "postgresql"}
+
+    def test_health_is_503_when_the_database_is_unreachable(self, client, monkeypatch):
+        from app import main
+
+        def dead_connect():
+            raise RuntimeError("connection refused")
+
+        monkeypatch.setattr(main.engine, "connect", dead_connect)
+        r = client.get("/api/health")
+        assert r.status_code == 503
+        # The reason goes to the logs, never to an unauthenticated caller.
+        assert "connection refused" not in r.text
+
+
 class TestPoolSurvivesAnIdleDatabase:
     """Free/serverless Postgres (Neon) suspends compute after ~5 minutes idle.
     Without pre-ping the pool serves a dead socket and the first request after

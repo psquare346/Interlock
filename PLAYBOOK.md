@@ -51,13 +51,26 @@ domain, secrets backend, fresh `ENCRYPTION_KEY`. Plus set `OPERATOR_KEY` on the
 server — it gates tenant provisioning (and the `/ops` console) and is your
 master onboarding credential. Keep it out of the repo and out of email.
 
-Setting `OPERATOR_KEY` on Render: `render.yaml` declares it with
-`generateValue: true`, but env vars added to the blueprint only take effect on
-a **Blueprint sync**, not on an ordinary git-push deploy. Simplest reliable
-path: in the Render dashboard open the **interlock** web service → **Environment**
-→ add `OPERATOR_KEY` with a strong value you generate
-(`python -c "import secrets; print(secrets.token_urlsafe(32))"`) → save (it
-redeploys). Then `/ops` unlocks with that value.
+**Deploy on Fly.io — [DEPLOY-FLY.md](DEPLOY-FLY.md) is the runbook.** It covers
+items 1–4 in one pass: Managed Postgres, a volume that survives redeploy, a
+machine that never cold-starts mid-demo, and `*.fly.dev`'s public-CA cert (so
+`STRUST` is a non-event — a self-signed cert costs two days, SAP-CONNECT §3).
+`OPERATOR_KEY` is just `fly secrets set --app interlock OPERATOR_KEY=...`,
+which applies on the spot.
+
+Before demoing, confirm you are actually on Postgres:
+`curl https://interlock.fly.dev/api/health` must answer
+`{"status":"ok","database":"postgresql"}`. If it says `sqlite`, the database
+attach did not take and your demo data dies at the next deploy.
+
+Render (`render.yaml`) still works as a throwaway one-click demo, with two
+caveats: the service sleeps (~30s to wake, which is a long silence inside SAP's
+embedded browser) and uploads vanish on redeploy. Its `OPERATOR_KEY` also has a
+trap — `render.yaml` declares it with `generateValue: true`, but blueprint env
+vars only take effect on a **Blueprint sync**, not an ordinary git-push deploy.
+Set it by hand instead: Render dashboard → **interlock** web service →
+**Environment** → add `OPERATOR_KEY`
+(`python -c "import secrets; print(secrets.token_urlsafe(32))"`) → save.
 
 ## Phase 1 — the sale (salesperson; no system access)
 
