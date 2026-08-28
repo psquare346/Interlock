@@ -10,6 +10,9 @@
   or a tenant admin issues a single-use, email-bound invite that carries the
   tenant, role, and privileges; the invitee supplies only a display name and
   password. There is no open signup and no register-bootstraps-a-tenant path.
+- Sign-in is email + password. Email is unique platform-wide, so the account
+  identifies its own tenant and nobody has to know, type, or remember a
+  company id to log in. The invite already decided the tenant.
 - Tenancy: endpoints derive tenant_id from the authenticated user, never
   from the request.
 """
@@ -91,11 +94,12 @@ def create_staff_invite(
     if unknown:
         raise AuthError(f"Unknown privileges: {sorted(unknown)}")
 
-    existing = db.scalars(
-        select(User).where(User.tenant_id == tenant_id, User.email == email)
-    ).first()
+    # Platform-wide, not per-tenant: an address that already signs in somewhere
+    # cannot be invited again, which is what keeps email a usable login. The
+    # message deliberately does not say WHICH tenant holds it.
+    existing = db.scalars(select(User).where(User.email == email)).first()
     if existing:
-        raise AuthError(f"An account for {email} already exists in this tenant")
+        raise AuthError(f"{email} already has an Interlock account")
 
     # One pending invite per (tenant, email): a fresh invite supersedes.
     for old in db.scalars(
@@ -146,13 +150,9 @@ def register(db: Session, invite_token: str, display_name: str, password: str) -
         raise AuthError("Invite not recognized — it may have been used or expired. "
                         "Ask your admin for a new one.")
 
-    existing = db.scalars(
-        select(User).where(
-            User.tenant_id == invite.tenant_id, User.email == invite.email
-        )
-    ).first()
+    existing = db.scalars(select(User).where(User.email == invite.email)).first()
     if existing:
-        raise AuthError(f"An account for {invite.email} already exists in this tenant")
+        raise AuthError(f"{invite.email} already has an Interlock account — log in instead")
 
     salt = secrets.token_hex(16)
     user = User(
@@ -173,12 +173,12 @@ def register(db: Session, invite_token: str, display_name: str, password: str) -
     return user
 
 
-def login(db: Session, tenant_id: str, email: str, password: str) -> tuple[str, User]:
+def login(db: Session, email: str, password: str) -> tuple[str, User]:
+    """Email + password. The tenant comes off the account, never off the
+    request — email is unique platform-wide, so there is exactly one match."""
     generic = "Wrong email or password"  # never say which
     user = db.scalars(
-        select(User).where(
-            User.tenant_id == tenant_id, User.email == email.strip().lower()
-        )
+        select(User).where(User.email == email.strip().lower())
     ).first()
     if user is None:
         # Burn comparable time so absent accounts aren't detectable by timing.

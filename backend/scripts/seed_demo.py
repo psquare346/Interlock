@@ -112,8 +112,7 @@ def main() -> int:
     print(f"Seeding {args.tenant} at {args.base}")
 
     # ---- log in -----------------------------------------------------------
-    r = c.post("/api/auth/login", json={"tenant_id": args.tenant,
-                                        "email": args.email,
+    r = c.post("/api/auth/login", json={"email": args.email,
                                         "password": args.password})
     if r.status_code != 200:
         print(f"Login failed: {r.status_code} {r.text[:200]}")

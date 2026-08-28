@@ -394,13 +394,17 @@ PRIVILEGES = [
 
 
 class User(Base):
+    """A staff account. Email is unique across the WHOLE platform, not per
+    tenant: that is what lets sign-in be email + password, with the tenant
+    read off the account instead of typed by the user. VendorUser already
+    worked this way; staff now matches it."""
+
     __tablename__ = "users"
-    __table_args__ = (UniqueConstraint("tenant_id", "email"),)
 
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"))
     tenant: Mapped[Tenant] = relationship()
-    email: Mapped[str] = mapped_column(String(200))
+    email: Mapped[str] = mapped_column(String(200), unique=True)
     display_name: Mapped[str] = mapped_column(String(120))
     # PBKDF2-HMAC-SHA256, 600k iterations, per-user random salt.
     password_salt: Mapped[str] = mapped_column(String(32))

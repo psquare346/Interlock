@@ -146,6 +146,65 @@ class TestInviteRegistration:
         assert redeem(client, token).status_code == 201
 
 
+class TestEmailIsTheLogin:
+    """Sign-in is email + password: no company id to know or mistype. That
+    rests on email being unique platform-wide, so both halves are tested."""
+
+    def test_login_needs_no_tenant_id(self, client):
+        d = provision(client)
+        assert redeem(client, d["admin_invite"]["invite_token"]).status_code == 201
+        r = client.post("/api/auth/login", json={
+            "email": "admin@acme.com", "password": "hunter22!"})
+        assert r.status_code == 200, r.text
+        # The tenant is read off the account, not supplied by the caller.
+        assert r.json()["user"]["tenant_id"] == "acme"
+
+    def test_login_resolves_the_right_tenant(self, client):
+        for tid, email in (("acme", "admin@acme.com"), ("globex", "admin@globex.com")):
+            d = provision(client, tenant_id=tid, name=tid.title(), admin_email=email)
+            assert redeem(client, d["admin_invite"]["invite_token"]).status_code == 201
+        r = client.post("/api/auth/login", json={
+            "email": "admin@globex.com", "password": "hunter22!"})
+        assert r.status_code == 200, r.text
+        assert r.json()["user"]["tenant_id"] == "globex"
+
+    def test_a_stale_client_sending_tenant_id_still_works(self, client):
+        """A browser tab loaded before the deploy still posts tenant_id; it is
+        ignored rather than rejected, so nobody is locked out mid-demo."""
+        d = provision(client)
+        assert redeem(client, d["admin_invite"]["invite_token"]).status_code == 201
+        r = client.post("/api/auth/login", json={
+            "tenant_id": "whatever", "email": "admin@acme.com",
+            "password": "hunter22!"})
+        assert r.status_code == 200, r.text
+        assert r.json()["user"]["tenant_id"] == "acme"
+
+    def test_same_email_cannot_join_a_second_tenant(self, client):
+        d = provision(client)
+        assert redeem(client, d["admin_invite"]["invite_token"]).status_code == 201
+        # Provisioning a different tenant with the taken address must fail at
+        # the invite, before the tenant row is committed.
+        r = client.post("/api/ops/tenants", headers=OP, json={
+            "tenant_id": "globex", "name": "Globex",
+            "admin_email": "admin@acme.com"})
+        assert r.status_code == 422
+        assert "already has an Interlock account" in r.json()["detail"]
+        # ops.py rolls back, so the half-made tenant must not survive.
+        tenants = {t["tenant_id"] for t in
+                   client.get("/api/ops/tenants", headers=OP).json()}
+        assert tenants == {"acme"}
+
+    def test_wrong_password_still_hides_which_half_failed(self, client):
+        d = provision(client)
+        assert redeem(client, d["admin_invite"]["invite_token"]).status_code == 201
+        unknown = client.post("/api/auth/login", json={
+            "email": "nobody@nowhere.co", "password": "hunter22!"})
+        wrong = client.post("/api/auth/login", json={
+            "email": "admin@acme.com", "password": "not-the-password"})
+        assert unknown.status_code == wrong.status_code == 401
+        assert unknown.json()["detail"] == wrong.json()["detail"]
+
+
 class TestAdminInvites:
     def _admin(self, client):
         d = provision(client)

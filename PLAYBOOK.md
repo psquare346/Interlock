@@ -107,7 +107,11 @@ python backend/scripts/provision_tenant.py \
 Either way you get two bundles, each credential shown exactly once:
 
 - **To the customer's admin:** the single-use register link
-  (`/admin#invite=…`). They set their own password; no tenant id is ever typed.
+  (`/admin#invite=…`). They set their own display name and password, and from
+  then on sign in with **email + password** — no tenant id is ever typed, at
+  registration or at login. The invite decided the tenant; the account
+  remembers it. (Staff email is unique platform-wide, which is what lets the
+  email alone identify the account.)
 - **To the customer's Basis team:** the web-catalog URL, the `PASSWORD` value
   (punchout secret), the PO-receive URL, and the `X-PO-Key`.
 
