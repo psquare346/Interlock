@@ -171,3 +171,23 @@ class TestSessionTTL:
         r = client.post(f"/api/punchout/sessions/{sess}/cart/add",
                         json={"part": "ACME-100", "quantity": 1})
         assert r.status_code == 409
+
+
+class TestPoolSurvivesAnIdleDatabase:
+    """Free/serverless Postgres (Neon) suspends compute after ~5 minutes idle.
+    Without pre-ping the pool serves a dead socket and the first request after
+    a quiet spell fails — during a demo, that is the click someone is watching."""
+
+    def test_postgres_pre_pings_and_recycles(self):
+        from app.db import pool_kwargs
+
+        kw = pool_kwargs("postgresql+psycopg://u:p@host.neon.tech/db")
+        assert kw["pool_pre_ping"] is True
+        # Shorter than the idle cutoffs that typically kill a connection.
+        assert 0 < kw["pool_recycle"] <= 300
+
+    def test_sqlite_opts_out(self):
+        from app.db import pool_kwargs
+
+        # A local file has no socket to go stale; pre-ping would be pure cost.
+        assert pool_kwargs("sqlite:///./punchout.db") == {}
