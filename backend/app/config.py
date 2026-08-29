@@ -36,6 +36,12 @@ class Settings(BaseSettings):
     STORAGE_DIR: str = "./data"
     RUN_WORKER: bool = True          # in-process worker; off when real workers exist
     JOB_POLL_SECONDS: float = 1.0
+    # Backoff ceiling when the job queue is empty. 0 = no backoff (dev default:
+    # poll every second). Raise it in any deployment on a serverless database
+    # billed by compute-time — an idle one-second poll never lets the compute
+    # suspend. enqueue() wakes the worker directly, so a long ceiling does not
+    # delay real work.
+    JOB_MAX_IDLE_SECONDS: float = 0.0
 
     # --- AI provider (START-HERE §1) ---
     ANTHROPIC_API_KEY: str = ""

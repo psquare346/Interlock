@@ -28,7 +28,11 @@ FRONTEND = Path(__file__).resolve().parent.parent.parent / "frontend"
 async def lifespan(app: FastAPI):
     init_db()
     settings = get_settings()
-    worker = Worker(SessionLocal, poll_seconds=settings.JOB_POLL_SECONDS)
+    worker = Worker(
+        SessionLocal,
+        poll_seconds=settings.JOB_POLL_SECONDS,
+        max_idle_seconds=settings.JOB_MAX_IDLE_SECONDS,
+    )
     if settings.RUN_WORKER:
         worker.start()
     yield
@@ -75,15 +79,28 @@ app.include_router(po.router, prefix="/api/v1/po", tags=["po"])
 
 @app.get("/api/health")
 def health():
-    """Liveness AND readiness. Fly (fly.toml) routes traffic on this check, so
-    "ok" has to mean "can actually serve requests" — a process that is up but
-    cannot reach Postgres should stop receiving traffic, not serve 500s.
+    """Liveness. Deliberately does NOT touch the database.
 
-    The dialect is reported because the app falls back to SQLite when
-    DATABASE_URL is unset, and that fallback is silent and destructive in a
-    deployed environment (the file dies with the machine). One GET tells you
-    whether the database attach actually took. Nothing identifying is
-    returned — no host, no version, no connection string."""
+    Fly polls this every 30 seconds forever. On a serverless database that is
+    billed by compute-TIME (Neon, Supabase), a query every 30s means the
+    compute never suspends and a free tier is gone in a fortnight — the health
+    check alone would decide the hosting bill.
+
+    Nor would touching the database buy anything here: this is a
+    single-machine deployment, so failing the check cannot shift traffic to a
+    healthy machine, it only swaps a 500 for a 502. Readiness lives at
+    /api/health/db, called when someone actually wants the answer.
+    """
+    return {"status": "ok"}
+
+
+@app.get("/api/health/db")
+def health_db():
+    """Readiness — the pre-demo check. Proves the database is reachable AND
+    which one it is, because the app falls back to SQLite when DATABASE_URL is
+    unset and that fallback is silent and destructive on a deployed machine
+    (the file dies with the machine). Call it after a deploy; do not put it on
+    a timer, or it becomes the cost problem described above."""
     try:
         with engine.connect() as conn:
             conn.execute(text("SELECT 1"))

@@ -151,12 +151,17 @@ migration aborts the rollout rather than leaving the schema half-applied.
 ### 5. Verify — three checks, in this order
 
 ```
-curl https://interlock.fly.dev/api/health
+curl https://interlock.fly.dev/api/health/db
 ```
 
 Must return `{"status":"ok","database":"postgresql"}`. **If `database` says
 `sqlite`, stop** — the database attach did not take (step 2), and everything
 you do next will be thrown away on the next deploy.
+
+Note the path: `/api/health` is liveness and deliberately does not touch the
+database, because Fly polls it every 30s and that timer would keep a
+serverless database awake forever (see below). `/api/health/db` is the one a
+human calls. Do not put it on a cron.
 
 ```
 fly status --app interlock      # one machine, health check passing
@@ -184,6 +189,33 @@ the whole deployment.
 Dropping the machine to 512 MB costs $3.19 instead of $5.70, but 512 MB is
 tight once `openpyxl` parses a real catalog upload — the saving is not worth an
 OOM in front of a prospect.
+
+---
+
+## Staying on the free tier
+
+Neon free is 0.5 GB of storage and **100 compute-hours a month**, and the
+second number is the one that bites. Neon bills compute *time*, not queries:
+anything that touches the database on a timer keeps the compute awake, and an
+always-awake database burns 100 CU-hours in roughly a fortnight. It then
+suspends until the next billing month — the app goes dark mid-month.
+
+Two things in this app used to do exactly that, and both are fixed:
+
+- **The job worker** polled `select(Job)` every second, forever. It now backs
+  off to one poll an hour when the queue is empty (`JOB_MAX_IDLE_SECONDS` in
+  `fly.toml`), and `enqueue()` signals it directly so real work still starts
+  instantly. A `FAILED` job still retries on the one-second base interval,
+  because work resets the backoff.
+- **The Fly health check** hit the database every 30 seconds. `/api/health` is
+  now liveness only. On a single-machine deployment a database-aware check
+  bought nothing anyway — there is no second machine to fail over to, so it
+  only swapped a 500 for a 502.
+
+Between them, an idle deployment now leaves the database alone and Neon
+suspends it after ~5 minutes. If you add anything on a timer — a cron, an
+uptime monitor pointed at `/api/health/db`, a dashboard that polls — check it
+against this before you turn it on.
 
 ---
 

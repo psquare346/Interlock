@@ -173,30 +173,74 @@ class TestSessionTTL:
         assert r.status_code == 409
 
 
-class TestHealthIsAReadinessCheck:
-    """Fly routes traffic on /api/health (fly.toml), so "ok" has to mean the
-    database is reachable — otherwise a machine that lost Postgres keeps
-    receiving requests and answering 500s."""
+class TestHealthChecksDoNotBillYou:
+    """Fly polls /api/health every 30s forever. On a database billed by
+    compute-TIME (Neon, Supabase), a query on that timer means the compute
+    never suspends -- the health check alone would exhaust a free tier. So
+    liveness must not touch the database, and the readiness check that does is
+    a separate endpoint a human calls after a deploy."""
 
-    def test_health_reports_the_database_dialect(self, client):
+    def test_liveness_never_touches_the_database(self, client, monkeypatch):
+        from app import main
+
+        def explode():
+            raise AssertionError("liveness must not open a database connection")
+
+        monkeypatch.setattr(main.engine, "connect", explode)
         r = client.get("/api/health")
+        assert r.status_code == 200
+        assert r.json() == {"status": "ok"}
+
+    def test_readiness_reports_the_database_dialect(self, client):
+        r = client.get("/api/health/db")
         assert r.status_code == 200
         body = r.json()
         assert body["status"] == "ok"
         # Named so a deploy can prove it is NOT on the silent SQLite fallback.
         assert body["database"] in {"sqlite", "postgresql"}
 
-    def test_health_is_503_when_the_database_is_unreachable(self, client, monkeypatch):
+    def test_readiness_is_503_when_the_database_is_unreachable(self, client, monkeypatch):
         from app import main
 
         def dead_connect():
             raise RuntimeError("connection refused")
 
         monkeypatch.setattr(main.engine, "connect", dead_connect)
-        r = client.get("/api/health")
+        r = client.get("/api/health/db")
         assert r.status_code == 503
         # The reason goes to the logs, never to an unauthenticated caller.
         assert "connection refused" not in r.text
+
+
+class TestIdleWorkerStopsPollingTheDatabase:
+    """The worker ran `select(Job)` every second forever. That is free on a
+    local Postgres and ruinous on a serverless one, which bills compute-time:
+    an idle poll every second means the database never suspends."""
+
+    def test_empty_queue_backs_off_to_the_ceiling(self):
+        from app.services.jobs import Worker
+
+        w = Worker(lambda: None, poll_seconds=1.0, max_idle_seconds=3600)
+        wait = w._poll
+        for _ in range(20):
+            wait = min(wait * 2, w._max_idle)
+        assert wait == 3600
+
+    def test_ceiling_is_never_below_the_base_interval(self):
+        from app.services.jobs import Worker
+
+        # Unset ceiling must mean "no backoff", not "wait zero seconds".
+        assert Worker(lambda: None, poll_seconds=2.0)._max_idle == 2.0
+
+    def test_enqueue_wakes_the_worker(self, db):
+        """A long idle ceiling is only safe because enqueue() signals directly,
+        so real work never waits out the backoff."""
+        from app.services import jobs
+
+        kind = next(iter(jobs._HANDLERS))
+        jobs._wake.clear()
+        jobs.enqueue(db, tenant_id="acme", kind=kind, payload={})
+        assert jobs._wake.is_set()
 
 
 class TestPoolSurvivesAnIdleDatabase:

@@ -26,6 +26,12 @@ primary_region = 'iad'
   # In-process job worker. Correct only while this stays a single machine —
   # scaling past one means real workers first (SCALE.md D5).
   RUN_WORKER = 'true'
+  # An idle queue backs off to one poll an hour, so an idle deployment stops
+  # touching the database and a serverless one (Neon) suspends. enqueue()
+  # wakes the worker directly, so real work still starts instantly and a
+  # FAILED job still retries on the one-second base interval.
+  JOB_POLL_SECONDS = '1.0'
+  JOB_MAX_IDLE_SECONDS = '3600'
   LLM_BATCH_MODE = 'true'
   # DATABASE_URL, ENCRYPTION_KEY, OPERATOR_KEY and any AI keys are SECRETS,
   # never env. See DEPLOY-FLY.md step 3.
@@ -45,8 +51,11 @@ primary_region = 'iad'
     soft_limit = 200
     hard_limit = 250
 
-# A machine that cannot reach Postgres now fails this check and stops taking
-# traffic, instead of serving 500s. /api/health touches the database on purpose.
+# Liveness only — /api/health does NOT touch the database, on purpose. This
+# check runs every 30s forever, and on a compute-time-billed database that
+# alone would keep the compute awake permanently and burn a free tier. With one
+# machine, failing the check could not shift traffic anywhere anyway. The
+# readiness check is /api/health/db, called by a human after a deploy.
 [[http_service.checks]]
   method = 'GET'
   path = '/api/health'
