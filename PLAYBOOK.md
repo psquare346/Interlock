@@ -179,8 +179,11 @@ service, not a website.
 
 ## What still needs building (not blockers for a pilot, but name them honestly)
 
-- Retain original uploaded catalog files for audit (today files are parsed and
-  discarded; only the structured rows persist).
+- Upload hardening: size caps, content-type validation, and antivirus scanning.
+  Original catalog files are now retained (`GET /api/catalog/versions/{id}/source`),
+  but nothing yet bounds or scans what gets uploaded — required before any
+  external party, supplier included, can upload.
+
 - Postgres row-level security on `tenant_id` (GO-LIVE item 3) — a database-level
   second wall behind the app-level checks. Do before customer #2.
 - Real backups / point-in-time recovery (GO-LIVE item 12). Do before any real
