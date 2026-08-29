@@ -141,7 +141,10 @@ def main() -> int:
     print("  = contract exists" if r.status_code == 409 else f"  + contract {CONTRACT_NO}")
 
     # ---- catalog: upload, approve everything queued, publish -------------
-    existing = c.get(f"/api/catalog/items?tenant_id={args.tenant}").json()
+    # Staff auth, not a bare tenant_id: catalog access was tightened to require
+    # an open punchout session or a staff login, and unauthenticated this
+    # returns {"detail": ...} whose keys then iterate as strings.
+    existing = c.get("/api/catalog/items", headers=auth).json()
     if not any(i["supplier_part_id"].startswith("NW-") for i in existing):
         r = c.post("/api/catalog/upload", headers=auth,
                    files={"file": ("northwind_catalog.csv", CATALOG_CSV.encode(), "text/csv")},
