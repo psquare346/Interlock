@@ -177,6 +177,15 @@ class CatalogVersion(Base):
     # supplier-level confirmed_mapping is written.
     mapping_used: Mapped[dict | None] = mapped_column(JSON)
     row_count: Mapped[int] = mapped_column(Integer, default=0)
+    # The original uploaded file, kept for audit. Parsing is lossy and
+    # normalising, so "what did the supplier actually send us" cannot be
+    # answered from the structured rows: a price dispute needs the artefact,
+    # not our reading of it. Bytes go through the storage seam; the row keeps
+    # the key, the size, and a digest proving the file was not swapped later.
+    # Same pattern as orders.raw_payload_key.
+    source_key: Mapped[str | None] = mapped_column(String(300))
+    source_sha256: Mapped[str | None] = mapped_column(String(64))
+    source_bytes: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     published_at: Mapped[datetime | None] = mapped_column(DateTime)
     published_by: Mapped[str | None] = mapped_column(String(120))

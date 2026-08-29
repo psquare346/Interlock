@@ -65,6 +65,11 @@ def _sqlite_patch_columns() -> None:
             "po_key_hash": "VARCHAR(64)",
             "punchout_secret_hash": "VARCHAR(64)",
         },
+        "catalog_versions": {
+            "source_key": "VARCHAR(300)",
+            "source_sha256": "VARCHAR(64)",
+            "source_bytes": "INTEGER",
+        },
     }
     with engine.begin() as conn:
         for table, cols in patches.items():
