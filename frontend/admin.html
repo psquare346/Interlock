@@ -120,12 +120,10 @@ tr:hover td{background:#fff}
       <button id="tabReg" onclick="authTab('register')">Redeem invite</button>
     </div>
     <div id="loginOnly">
-      <label>tenant <span style="text-transform:none;letter-spacing:0">(company id: lowercase letters, numbers, dashes)</span></label>
-      <input id="aTenant" value="demo" placeholder="e.g. pravin-co">
       <label>email</label><input id="aEmail" type="email" placeholder="you@company.com">
     </div>
     <div id="regOnly" style="display:none">
-      <label>invite token</label><input id="aInvite" placeholder="paste your invite token" oninput="previewInvite()">
+      <label>invite token</label><input id="aInvite" placeholder="paste your invite link or token" oninput="previewInvite()">
       <div class="reasons" id="invitePreview" style="margin-top:6px"></div>
       <label>display name</label><input id="aName" placeholder="Your name">
     </div>
@@ -385,15 +383,17 @@ function authTab(mode){
   authErr.textContent = "";
   aPass.value = "";  // never carry a typed password across modes
 }
-function slugTenant(raw){
-  // Tenant ids are URL-safe slugs (they appear in SAP-facing URLs).
-  return raw.trim().toLowerCase().replace(/\s+/g,"-").replace(/[^a-z0-9-]/g,"").replace(/^-+/,"");
+// People paste the whole invite LINK, not the token. Accept either.
+function inviteToken(){
+  const raw = aInvite.value.trim();
+  const m = raw.match(/[#?&]invite=([^&\s]+)/);
+  return m ? decodeURIComponent(m[1]) : raw;
 }
 let previewTimer = null;
 function previewInvite(){
   clearTimeout(previewTimer);
   previewTimer = setTimeout(async ()=>{
-    const t = aInvite.value.trim();
+    const t = inviteToken();
     if(!t){ invitePreview.textContent = ""; return; }
     try{
       const r = await api(`/auth/invites/preview?token=${encodeURIComponent(t)}`);
@@ -405,14 +405,13 @@ async function authSubmit(){
   authErr.textContent = "";
   let path, payload;
   if(AUTH_MODE==="register"){
-    if(!aInvite.value.trim()){ authErr.textContent = "Paste your invite token — accounts are invite-only."; return; }
+    if(!inviteToken()){ authErr.textContent = "Paste your invite link or token — accounts are invite-only."; return; }
     path = "/auth/register";
-    payload = { invite_token:aInvite.value.trim(), display_name:aName.value.trim(), password:aPass.value };
+    payload = { invite_token:inviteToken(), display_name:aName.value.trim(), password:aPass.value };
   }else{
-    aTenant.value = slugTenant(aTenant.value);
-    if(!aTenant.value){ authErr.textContent = "Tenant id needed — lowercase letters, numbers, dashes (e.g. pravin-co)"; return; }
+    if(!aEmail.value.trim()){ authErr.textContent = "Enter the email your invite was sent to."; return; }
     path = "/auth/login";
-    payload = { tenant_id:aTenant.value, email:aEmail.value.trim(), password:aPass.value };
+    payload = { email:aEmail.value.trim(), password:aPass.value };
   }
   try{
     const r = await api(path, {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});

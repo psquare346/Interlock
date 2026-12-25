@@ -15,11 +15,32 @@ from .models import Base
 
 settings = get_settings()
 
-_connect_args = (
-    {"check_same_thread": False} if settings.DATABASE_URL.startswith("sqlite") else {}
-)
+def pool_kwargs(url: str) -> dict:
+    """Pooling for a database that goes away when idle.
 
-engine = create_engine(settings.DATABASE_URL, connect_args=_connect_args)
+    Free/serverless Postgres (Neon, Supabase) suspends its compute after a few
+    minutes of no queries, and any managed Postgres can drop a pooled
+    connection through an idle NAT or proxy timeout. Without pre-ping,
+    SQLAlchemy hands the next request a socket that is already dead and the
+    first click after a quiet spell fails — which, in a demo, happens exactly
+    when someone is watching. Pre-ping costs one cheap round trip; recycle
+    keeps connections younger than the usual idle cutoffs.
+
+    SQLite is a local file with no sockets to go stale, so it opts out.
+    """
+    if url.startswith("sqlite"):
+        return {}
+    return {"pool_pre_ping": True, "pool_recycle": 300}
+
+
+_is_sqlite = settings.DATABASE_URL.startswith("sqlite")
+_connect_args = {"check_same_thread": False} if _is_sqlite else {}
+
+engine = create_engine(
+    settings.DATABASE_URL,
+    connect_args=_connect_args,
+    **pool_kwargs(settings.DATABASE_URL),
+)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
 
@@ -43,6 +64,11 @@ def _sqlite_patch_columns() -> None:
         "tenants": {
             "po_key_hash": "VARCHAR(64)",
             "punchout_secret_hash": "VARCHAR(64)",
+        },
+        "catalog_versions": {
+            "source_key": "VARCHAR(300)",
+            "source_sha256": "VARCHAR(64)",
+            "source_bytes": "INTEGER",
         },
     }
     with engine.begin() as conn:

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
+import logging
 from datetime import datetime, timezone
 
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -19,8 +21,10 @@ from ..models import (
     CatalogItem, CatalogVersion, ItemState, PunchoutSession, Supplier, User,
     VersionStatus,
 )
-from ..services import ingestion
+from ..services import ingestion, storage
 from ..services.auth import get_current_user, require, staff_user_from_header
+
+log = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -80,10 +84,28 @@ def upload_catalog(
 ):
     supplier = _get_supplier(db, user.tenant_id, supplier_code)
     content = file.file.read()
+    filename = file.filename or "upload.csv"
     try:
-        version = ingestion.ingest(db, user.tenant_id, supplier, file.filename or "upload.csv", content)
+        version = ingestion.ingest(db, user.tenant_id, supplier, filename, content)
     except ingestion.IngestError as e:
         raise HTTPException(422, str(e))
+
+    # Retain the original for audit, AFTER a successful parse: a file we could
+    # not read is not evidence of anything and would just accumulate. Storage
+    # failure must not lose an otherwise-good ingest, so it degrades to "no
+    # source retained" rather than 500-ing a version that already exists.
+    # NOTE: there is no size cap here yet -- upload hardening (size, type, AV)
+    # is its own piece of work before any external party can upload.
+    try:
+        key = f"{user.tenant_id}/catalog-sources/{version.id}-{Path(filename).name}"
+        storage.put(key, content)
+        version.source_key = key
+        version.source_sha256 = hashlib.sha256(content).hexdigest()
+        version.source_bytes = len(content)
+        db.commit()
+    except Exception:
+        db.rollback()
+        log.exception("could not retain source file for version %s", version.id)
 
     counts: dict[str, int] = {}
     for item in version.items:
@@ -98,6 +120,43 @@ def upload_catalog(
         "mapping": version.mapping_used,
         "next": f"/api/catalog/versions/{version.id}/review",
     }
+
+
+@router.get("/versions/{version_id}/source")
+def download_source(
+    version_id: str,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """The exact bytes the supplier sent, for audit.
+
+    Tenant-scoped like every other read: the version is looked up WITH the
+    caller's tenant_id rather than fetched and then checked, so a wrong id is
+    indistinguishable from another tenant's id -- both are 404.
+    """
+    version = db.scalars(
+        select(CatalogVersion).where(
+            CatalogVersion.id == version_id,
+            CatalogVersion.tenant_id == user.tenant_id,
+        )
+    ).first()
+    if version is None:
+        raise HTTPException(404, "No such catalog version")
+    if not version.source_key:
+        raise HTTPException(404, "No source file was retained for this version")
+    try:
+        data = storage.get(version.source_key)
+    except FileNotFoundError:
+        # The row says we kept it and the bytes are gone -- that is a real
+        # operational fault (a lost volume), not a normal 404.
+        log.error("source file missing from storage: %s", version.source_key)
+        raise HTTPException(410, "Source file is no longer in storage")
+    name = version.source_filename or "catalog-source"
+    return Response(
+        content=data,
+        media_type="application/octet-stream",
+        headers={"Content-Disposition": f'attachment; filename="{name}"'},
+    )
 
 
 @router.get("/versions")
@@ -119,6 +178,11 @@ def list_versions(user: User = Depends(get_current_user), db: Session = Depends(
             "supplier_code": supplier.code if supplier else None,
             "status": v.status.value,
             "source_filename": v.source_filename,
+            # Older versions predate source retention, so absence is normal
+            # and must read as "not kept", never as "file is missing".
+            "source_retained": v.source_key is not None,
+            "source_bytes": v.source_bytes,
+            "source_sha256": v.source_sha256,
             "row_count": v.row_count,
             "states": counts,
             "created_at": str(v.created_at),

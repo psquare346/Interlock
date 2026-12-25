@@ -2,20 +2,24 @@
 
 from __future__ import annotations
 
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
+from sqlalchemy import text
 
 from .config import get_settings
-from .db import SessionLocal, init_db
+from .db import SessionLocal, engine, init_db
 from .api import (
     admin, audit, auth, catalog, jobs, orders, ops, po, policy, pricing, punchout, vendor,
 )
 from .services import audit as _audit_handlers  # noqa: F401 — registers job handlers
 from .services.jobs import Worker
+
+log = logging.getLogger(__name__)
 
 FRONTEND = Path(__file__).resolve().parent.parent.parent / "frontend"
 
@@ -24,7 +28,11 @@ FRONTEND = Path(__file__).resolve().parent.parent.parent / "frontend"
 async def lifespan(app: FastAPI):
     init_db()
     settings = get_settings()
-    worker = Worker(SessionLocal, poll_seconds=settings.JOB_POLL_SECONDS)
+    worker = Worker(
+        SessionLocal,
+        poll_seconds=settings.JOB_POLL_SECONDS,
+        max_idle_seconds=settings.JOB_MAX_IDLE_SECONDS,
+    )
     if settings.RUN_WORKER:
         worker.start()
     yield
@@ -71,7 +79,36 @@ app.include_router(po.router, prefix="/api/v1/po", tags=["po"])
 
 @app.get("/api/health")
 def health():
+    """Liveness. Deliberately does NOT touch the database.
+
+    Fly polls this every 30 seconds forever. On a serverless database that is
+    billed by compute-TIME (Neon, Supabase), a query every 30s means the
+    compute never suspends and a free tier is gone in a fortnight — the health
+    check alone would decide the hosting bill.
+
+    Nor would touching the database buy anything here: this is a
+    single-machine deployment, so failing the check cannot shift traffic to a
+    healthy machine, it only swaps a 500 for a 502. Readiness lives at
+    /api/health/db, called when someone actually wants the answer.
+    """
     return {"status": "ok"}
+
+
+@app.get("/api/health/db")
+def health_db():
+    """Readiness — the pre-demo check. Proves the database is reachable AND
+    which one it is, because the app falls back to SQLite when DATABASE_URL is
+    unset and that fallback is silent and destructive on a deployed machine
+    (the file dies with the machine). Call it after a deploy; do not put it on
+    a timer, or it becomes the cost problem described above."""
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+    except Exception:
+        # The reason goes to the logs, never to an unauthenticated caller.
+        log.exception("health check: database unreachable")
+        raise HTTPException(503, "database unreachable")
+    return {"status": "ok", "database": engine.dialect.name}
 
 
 @app.get("/", include_in_schema=False)

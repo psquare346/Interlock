@@ -55,7 +55,17 @@ def enqueue(
     )
     db.add(job)
     db.commit()
+    _wake.set()  # start it now rather than at the next poll
     return job
+
+
+# Set by enqueue() so a new job starts immediately instead of waiting out the
+# poll interval. This is what makes a LONG poll interval safe, and a long poll
+# interval is what makes a serverless database affordable: Neon and friends
+# bill compute-TIME, not queries, and a query every second means the compute
+# never suspends. Polling once a second cost nothing on a local Postgres and
+# would quietly burn a free tier in a fortnight.
+_wake = threading.Event()
 
 
 def _claim_next(db: Session) -> Job | None:
@@ -105,9 +115,15 @@ class Worker:
     """In-process worker loop. Started from the app lifespan; drains the queue
     then sleeps poll_seconds. One per process is enough until Phase 2."""
 
-    def __init__(self, session_factory, poll_seconds: float = 1.0):
+    def __init__(self, session_factory, poll_seconds: float = 1.0,
+                 max_idle_seconds: float = 0.0):
         self._session_factory = session_factory
         self._poll = poll_seconds
+        # Backoff ceiling for an EMPTY queue. Never below the base interval, so
+        # leaving it unset simply means "no backoff" and dev behaviour is
+        # unchanged. Work resets the wait to the base interval, which keeps
+        # retries of a FAILED job prompt.
+        self._max_idle = max(poll_seconds, max_idle_seconds)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -117,14 +133,21 @@ class Worker:
 
     def stop(self) -> None:
         self._stop.set()
+        _wake.set()  # break the idle wait now instead of at its timeout
         if self._thread is not None:
             self._thread.join(timeout=5)
 
     def _loop(self) -> None:
+        wait = self._poll
         while not self._stop.is_set():
+            # Clear before draining: an enqueue that lands mid-drain then
+            # re-signals, costing one extra empty pass rather than a lost job.
+            _wake.clear()
+            did_work = False
             db = self._session_factory()
             try:
                 while run_pending_once(db) is not None:
+                    did_work = True
                     if self._stop.is_set():
                         break
             except Exception:
@@ -132,4 +155,8 @@ class Worker:
                 db.rollback()
             finally:
                 db.close()
-            self._stop.wait(self._poll)
+            # Busy queue: stay responsive. Empty queue: back off so an idle
+            # deployment stops touching the database at all, letting a
+            # serverless one suspend.
+            wait = self._poll if did_work else min(wait * 2, self._max_idle)
+            _wake.wait(wait)

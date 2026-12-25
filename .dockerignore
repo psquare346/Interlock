@@ -1,10 +1,30 @@
+# NOTE ON PATTERNS: a bare `*.db` or `.env` matches only the CONTEXT ROOT, not
+# subdirectories. That gotcha shipped backend/punchout.db — dev tenants, users,
+# password hashes and auth tokens — inside every built image. Anything that
+# must never be in an image needs the `**/` prefix.
+
 .git/
 .github/
 backend/.venv/
 backend/.pytest_cache/
 **/__pycache__/
-*.db
-.env
-data/
+
+# Never bake a database into an image. Besides leaking dev data, a stowaway
+# punchout.db makes `alembic upgrade head` fail on "table already exists" if
+# DATABASE_URL is ever left unset.
+**/*.db
+**/*.sqlite3
+
+# Real secrets never enter the build context (.env.example deliberately still
+# does — it is documentation, and `**/.env` does not match it).
+**/.env
+
+# Runtime artifacts: uploaded catalogs and generated audit reports. In
+# production these live on the Fly volume mounted at /app/data.
+**/data/
+
+# The test suite runs in CI, not in the deployed image.
+backend/tests/
+
 files/
 frontend/admin.html.bak

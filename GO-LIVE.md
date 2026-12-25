@@ -7,6 +7,21 @@ at for production, and exactly where the change lands.
 
 Work the table top to bottom; items 1–4 are blocking for any internet exposure.
 
+**Deploying on Fly.io ([DEPLOY-FLY.md](DEPLOY-FLY.md)) closes several of these
+by construction** — it is the fastest route from this table to a demo a
+prospect's Basis team can wire into:
+
+| Item | Status once deployed per DEPLOY-FLY.md |
+|---|---|
+| 2 — At-rest encryption | **Closed.** `cryptography` ships in `requirements.txt`, so `fly secrets set ENCRYPTION_KEY=...` auto-upgrades `secrets.py` to Fernet. |
+| 3 — Database | **Partly.** Real Postgres + Alembic, run as the deploy's release command — free on Neon, or Fly Managed Postgres when you want backups. Row-level security is still outstanding either way. |
+| 4 — TLS + domain | **Closed.** `*.fly.dev` carries a valid public-CA cert; `force_https` is on. Custom domains via `fly certs add` stay Let's Encrypt-backed. |
+| 12 — Backups | **Only on the paid database.** Fly Managed Postgres does automated backups + point-in-time restore. On a free tier it stays OPEN: Neon free gives a 6-hour history window, not backups, and Render's free Postgres expires 30 days after creation and is then deleted. Volume snapshots (uploaded files) are a separate thing, 5-day retention. |
+
+Still open on Fly: item 1 (secrets live in Fly secrets, not AWS/Vault — fine
+for a prototype), item 3's row-level security, item 7 (edge rate limiting), and
+item 8's IP allowlist — plus item 12 for as long as the database is a free tier.
+
 | # | Seam | Today (dev) | Go-live target | Where to repoint |
 |---|------|-------------|----------------|------------------|
 | 1 | Secret storage | `.env` file, `SECRET_BACKEND=env` | AWS Secrets Manager or Vault | `.env`: `SECRET_BACKEND=aws_secrets` + `AWS_REGION`/`AWS_SECRET_PREFIX` (or `vault` + `VAULT_ADDR`/`VAULT_TOKEN`). Code seam: `backend/app/services/secrets.py` — only `encrypt()`/`decrypt()` exist, so a KMS implementation is one file. |

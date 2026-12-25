@@ -29,7 +29,9 @@ class RegisterIn(BaseModel):
 
 
 class LoginIn(BaseModel):
-    tenant_id: str = "demo"
+    # No tenant_id: email is unique platform-wide and carries its own tenant.
+    # Older clients that still POST one are simply ignored, so a stale browser
+    # tab keeps working across the deploy.
     email: str
     password: str
 
@@ -38,7 +40,7 @@ class LoginIn(BaseModel):
 def register(body: RegisterIn, db: Session = Depends(get_db)):
     try:
         user = auth.register(db, body.invite_token, body.display_name, body.password)
-        token, user = auth.login(db, user.tenant_id, user.email, body.password)
+        token, user = auth.login(db, user.email, body.password)
     except auth.AuthError as e:
         raise HTTPException(422, str(e))
     return {
@@ -69,7 +71,7 @@ def preview_invite(token: str = Query(...), db: Session = Depends(get_db)):
 @router.post("/login")
 def login(body: LoginIn, db: Session = Depends(get_db)):
     try:
-        token, user = auth.login(db, body.tenant_id, body.email, body.password)
+        token, user = auth.login(db, body.email, body.password)
     except auth.AuthError as e:
         raise HTTPException(401, str(e))
     return {"token": token, "user": user_out(user)}
