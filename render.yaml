@@ -1,11 +1,13 @@
 # One-click deploy on Render (https://render.com):
 #   New → Blueprint → pick this GitHub repo → Apply.
-# Gives you: https://<name>.onrender.com serving the app + a managed Postgres.
+# Gives you: https://<name>.onrender.com serving the app. The database is
+# external: set DATABASE_URL by hand to a Neon (or other) Postgres URL, because
+# Render deletes its free Postgres about 30 days after creation.
 #
 # Free-tier notes (fine for demos, not for the pilot):
 # - The web service sleeps after idle; first request takes ~30s to wake.
 # - Disk is ephemeral: uploaded files/audit reports vanish on redeploy
-#   (the database survives). The pilot moves storage to S3 (SCALE.md D6)
+#   (the external database survives). The pilot moves storage to S3 (SCALE.md D6)
 #   and the service to a paid plan.
 
 services:
@@ -14,11 +16,13 @@ services:
     runtime: docker
     plan: free
     healthCheckPath: /api/health
+    # The image only serves (Fly migrates in its release_command). Render's free
+    # plan has no pre-deploy step, so migrate here; if that fails the server
+    # never starts and the deploy is marked failed.
+    dockerCommand: /bin/sh -c "python -m alembic upgrade head && exec python -m uvicorn app.main:app --host 0.0.0.0 --port 8080"
     envVars:
       - key: DATABASE_URL
-        fromDatabase:
-          name: interlock-db
-          property: connectionString
+        sync: false           # a secret: paste it in the Render dashboard
       - key: ENCRYPTION_KEY
         generateValue: true   # secrets.py auto-upgrades to Fernet with this set
       - key: OPERATOR_KEY
@@ -26,7 +30,5 @@ services:
                               # the Render dashboard to run provision_tenant.py
       - key: STORAGE_DIR
         value: /app/data
-
-databases:
-  - name: interlock-db
-    plan: free
+      - key: JOB_MAX_IDLE_SECONDS
+        value: "3600"         # an idle queue stops polling, so Neon can suspend
