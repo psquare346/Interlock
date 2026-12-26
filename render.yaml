@@ -19,7 +19,7 @@ services:
     # The image only serves (Fly migrates in its release_command). Render's free
     # plan has no pre-deploy step, so migrate here; if that fails the server
     # never starts and the deploy is marked failed.
-    dockerCommand: /bin/sh -c "python -m alembic upgrade head && exec python -m uvicorn app.main:app --host 0.0.0.0 --port 8080"
+    dockerCommand: sh scripts/start_render.sh
     envVars:
       - key: DATABASE_URL
         sync: false           # a secret: paste it in the Render dashboard
